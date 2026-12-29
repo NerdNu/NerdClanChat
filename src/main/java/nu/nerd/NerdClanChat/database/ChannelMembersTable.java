@@ -114,6 +114,8 @@ public class ChannelMembersTable {
         CompletableFuture.runAsync(() -> {
             try {
                 channelMembersDao.delete(channelMember);
+                // The updated channel member list no longer includes this player.
+                plugin.transientPlayerCache.clearPlayerCache(channelMember.getUuid());
             } catch(SQLException exception) {
                 plugin.log("Failed to delete channel member: " + channelMember.getName(), Level.SEVERE);
                 exception.printStackTrace();
