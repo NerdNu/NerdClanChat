@@ -11,15 +11,15 @@ import nu.nerd.NerdClanChat.NerdClanChat;
 import nu.nerd.NerdClanChat.database.ChannelMember;
 
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class TransientPlayerCache {
 
 
     public NerdClanChat plugin;
-    private HashMap<String, List<ChannelMember>> memberOfChannels;
+    private final ConcurrentHashMap<String, CompletableFuture<List<ChannelMember>>> memberOfChannels;
 
     /**
      * The constructor to create a transient player cache.
@@ -27,7 +27,7 @@ public class TransientPlayerCache {
      */
     public TransientPlayerCache(NerdClanChat plugin) {
         this.plugin = plugin;
-        this.memberOfChannels = new HashMap<>();
+        this.memberOfChannels = new ConcurrentHashMap<>();
     }
 
     /**
@@ -42,7 +42,7 @@ public class TransientPlayerCache {
      * @param UUID the UUID of the player whose cache is being cleared.
      */
     public void clearPlayerCache(String UUID) {
-        if (this.memberOfChannels.containsKey(UUID)) this.memberOfChannels.remove(UUID);
+        this.memberOfChannels.remove(UUID);
     }
 
     /**
@@ -61,16 +61,15 @@ public class TransientPlayerCache {
      * @return A list of channelmember instances paired to a channel and the player.
      */
     public CompletableFuture<List<ChannelMember>> getChannelsForPlayer(String UUID) {
-        if (this.memberOfChannels.containsKey(UUID)) {
-            return CompletableFuture.completedFuture(this.memberOfChannels.get(UUID)); //cache hit
-        } else {
-            return plugin.channelMembersTable.getChannelsForPlayer(UUID).thenApply(channels -> {
-                if (channels != null) {
-                    this.memberOfChannels.put(UUID, channels);
-                }
-                return channels;
-            });
-        }
+        // Cache the lookup itself so clearing an in-flight read cannot let its
+        // old result repopulate the cache after a membership change.
+        CompletableFuture<List<ChannelMember>> lookup = this.memberOfChannels.computeIfAbsent(
+                UUID, plugin.channelMembersTable::getChannelsForPlayer);
+        return lookup.whenComplete((channels, error) -> {
+            if (error != null || channels == null) {
+                this.memberOfChannels.remove(UUID, lookup);
+            }
+        });
     }
 
 
